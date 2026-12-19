@@ -19,3 +19,7 @@ tests/smoke*/
 tests/release-extract*/
 tests/archive-smoke/
 tests/uninstall-*/
+
+sensors/*.dll
+sensors/*.exe
+tests/tmp*/

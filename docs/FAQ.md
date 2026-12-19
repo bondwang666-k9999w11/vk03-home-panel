@@ -4,7 +4,7 @@
 
 ## 下载后找不到 EXE
 
-请下载 `VK03Studio-0.2.1-preview-win64.zip`，不要把 Source code 当成程序包。完整解压后运行 VK03Studio.exe。
+请下载 `VK03Studio-0.5.0-Setup-win64.exe` 或 `VK03Studio-0.5.0-preview-win64.zip`，不要把 Source code 当成程序包。完整解压后运行 VK03Studio.exe。
 
 ## 提示缺少文件 / DLL，或只复制 EXE 后无法启动
 
@@ -22,11 +22,11 @@
 
 ## CPU温度是“—”
 
-目前读取LibreHardwareMonitor WMI的CPU温度。缺少对应服务、没有CPU温度传感器或无法读取时显示“—”。本版不包含自动CPU驱动安装器。CPU占用与内存不依赖该服务。
+请在设置页检查内置采集、PawnIO 和授权状态，再点重新检测。缺少对应服务、没有CPU温度传感器或无法读取时显示“—”。本版不包含自动CPU驱动安装器。CPU占用与内存不依赖该服务。
 
 ## GPU占用或温度是“—”
 
-NVIDIA显卡需要系统已有可用的nvidia-smi。AMD/Intel GPU目前没有接入。没有数据不会显示示例值。
+内置采集会尝试读取显卡传感器，具体可用项目受显卡和驱动影响。没有数据不会显示示例值。
 
 ## 媒体按钮没有反应
 
@@ -58,4 +58,4 @@ NVIDIA显卡需要系统已有可用的nvidia-smi。AMD/Intel GPU目前没有接
 
 ## 反馈需要哪些信息
 
-请在Issue标题注明[Studio]，提供Studio版本、Windows版本、设备型号、错误文字/截图和复现步骤。不要上传完整个人配置；日志或截图中先隐藏私人路径、网址参数和密钥。
+先在设备页导出本次运行的诊断报告。请在Issue标题注明[Studio]，提供Studio版本、Windows版本、设备型号、错误文字/截图和复现步骤。不要上传完整个人配置；日志或截图中先隐藏私人路径、网址参数和密钥。

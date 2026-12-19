@@ -11,6 +11,8 @@ def export_bundle(path,doc):
         if not p.is_file() or p.suffix.lower() not in ALLOWED:raise ValueError('素材丢失或格式不支持')
         if p.stat().st_size>512*1024*1024:raise ValueError('单个素材请小于512MB')
         digest=hashlib.sha256(p.read_bytes()).hexdigest();name='assets/'+digest+p.suffix.lower();assets[name]=p;record[key]=name
+    if sum(p.stat().st_size for p in assets.values()) + 1024**2 > 1024**3:
+        raise ValueError('素材总量过大，无法生成可导入的方案包')
     with zipfile.ZipFile(path,'w',zipfile.ZIP_STORED) as z:
         z.writestr('scene.json',json.dumps(data,ensure_ascii=False))
         for name,p in assets.items():z.write(p,name)
@@ -26,6 +28,9 @@ def import_bundle(path,root):
         data=validate(json.loads(z.read('scene.json')));refs=[(data,'media')]+[(v,'icon') for v in data['widgets']]
         for record,key in refs:
             if record[key] and (record[key] not in names or not record[key].startswith('assets/')):raise ValueError('素材引用无效')
+        for widget in data['widgets']:
+            if widget['type']=='shortcut' and widget['target']:
+                widget['target_locked']=True
         folder=Path(root)/'imports'/uuid.uuid4().hex;folder.mkdir(parents=True)
         try:
             for record,key in refs:

@@ -8,7 +8,7 @@ from PySide6.QtGui import QImage,QColor,QPainter,QFont
 from app import Studio,STYLE
 from model import widget,document,load,validate,volume_wave_count,MONITOR_TYPES
 from device import encode_frame,touch_point,DeviceWorker
-APP=QApplication([]);APP.setStyle('Fusion');APP.setStyleSheet(STYLE)
+APP=QApplication.instance() or QApplication([]);APP.setStyle('Fusion');APP.setStyleSheet(STYLE)
 class FakeBridge:
  def __init__(self):self.calls=[]
  def post(self,name,payload=None):self.calls.append((name,payload))
@@ -68,8 +68,8 @@ class UITests(unittest.TestCase):
   for _ in range(20):w.render_frame()
   print('Warm render ms/frame:',round((time.perf_counter()-start)*1000/20,2),'glow cache hits:',glow_image.cache_info().hits)
  def test_animated_water(self):
-  w=self.window;w.doc=document('纯背景');w.doc['widgets']=[widget('memory_ball',0,0)];w.values.update(memory=75,memory_used=24,memory_total=32);w.rebuild();w.animation_time=0;a=w.render_frame();w.animation_time=1.2;b=w.render_frame();self.assertNotEqual(bytes(a.copy(30,28,120,120).constBits()),bytes(b.copy(30,28,120,120).constBits()))
-  for rect in [(0,0,180,25),(0,156,180,28)]:self.assertEqual(bytes(a.copy(*rect).constBits()),bytes(b.copy(*rect).constBits()))
+  w=self.window;w.doc=document('纯背景');w.doc['widgets']=[widget('memory_ball',0,0)];w.values.update(memory=75,memory_used=24,memory_total=32);w.rebuild();w.animation_time=0;a=w.render_frame();w.animation_time=1.2;b=w.render_frame();self.assertNotEqual(a.copy(30,28,120,120),b.copy(30,28,120,120))
+  for rect in [(0,0,180,25),(0,156,180,28)]:self.assertEqual(a.copy(*rect),b.copy(*rect))
   for level in [0,100,None]:
    w.values['memory']=level;w.animation_time=0;a=w.render_frame();w.animation_time=2;b=w.render_frame();self.assertEqual(bytes(a.constBits()),bytes(b.constBits()))
   from canvas import water_surface

@@ -15,16 +15,22 @@ namespace VK03StudioRemoval {
  public static class Removal {
   public const string PackageId="ef41513d-174c-48d8-9ba6-9d5cc919c87f";
   public static string Hash(string path) { using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) using(var hash=SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","").ToLowerInvariant(); }
-  static string Root(string path) {
+  internal static string Root(string path) {
+   if(String.IsNullOrWhiteSpace(path)||!System.Text.RegularExpressions.Regex.IsMatch(path,@"^[A-Za-z]:[\\/]")||
+      path.Substring(3).Split('\\','/').Any(x=>x=="."||x==".."||x.EndsWith(".")||x.EndsWith(" ")||x.IndexOfAny(Path.GetInvalidFileNameChars())>=0||System.Text.RegularExpressions.Regex.IsMatch(x,@"~\d+$")))
+     throw new IOException("请选择本机磁盘的完整目录路径。");
+   string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VK03Community");
+   if((Path.GetFullPath(path).TrimEnd('\\')+"\\").StartsWith(data+"\\",StringComparison.OrdinalIgnoreCase))
+     throw new IOException("请选择方案库以外的程序目录。");
    string root=System.IO.Path.GetFullPath(path).TrimEnd('\\','/');string drive=System.IO.Path.GetPathRoot(root).TrimEnd('\\','/');
-   if(root.Length<=drive.Length || root.Equals(@"C:\VK03",StringComparison.OrdinalIgnoreCase) || root.StartsWith(@"C:\VK03\",StringComparison.OrdinalIgnoreCase))throw new IOException("不能卸载此目录。");
-   foreach(string vendor in new[]{@"C:\Program Files (x86)\Myth.Cool",@"C:\Program Files\Myth.Cool"})if(root.Equals(vendor,StringComparison.OrdinalIgnoreCase)||root.StartsWith(vendor+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("不能卸载原厂软件目录。");
+   if(root.Length<=drive.Length || root.Equals(@"C:\VK03",StringComparison.OrdinalIgnoreCase) || root.StartsWith(@"C:\VK03\",StringComparison.OrdinalIgnoreCase))throw new IOException("请另选 Studio 专用目录。");
+   foreach(string vendor in new[]{@"C:\Program Files (x86)\Myth.Cool",@"C:\Program Files\Myth.Cool"})if(root.Equals(vendor,StringComparison.OrdinalIgnoreCase)||root.StartsWith(vendor+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("不能使用原厂软件目录。");
    string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\');
-   if(root.Equals(windows,StringComparison.OrdinalIgnoreCase)||root.StartsWith(windows+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("不能卸载系统目录。");
-   for(var dir=new DirectoryInfo(root);dir!=null;dir=dir.Parent)if(dir.Exists&&(dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("不支持通过链接目录卸载。");
+   if(root.Equals(windows,StringComparison.OrdinalIgnoreCase)||root.StartsWith(windows+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("不能使用系统目录。");
+   for(var dir=new DirectoryInfo(root);dir!=null;dir=dir.Parent)if(dir.Exists&&(dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("不支持链接目录。");
    return root;
   }
-  static void NoLink(string path,string root) {
+  internal static void NoLink(string path,string root) {
    if(File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("不处理链接文件。");
    for(var dir=new DirectoryInfo(System.IO.Path.GetDirectoryName(path));dir!=null&&dir.FullName.Length>=root.Length;dir=dir.Parent)if(dir.Exists&&(dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("不处理链接目录。");
   }
@@ -55,6 +61,13 @@ namespace VK03StudioRemoval {
    foreach(string dir in dirs.OrderByDescending(x=>x.Length))try{if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir,false);}catch{}
    try{if(!Directory.EnumerateFileSystemEntries(root).Any()){Directory.Delete(root,false);result.DirectoryRemoved=true;}}catch{}
    return result;
+  }
+  public static void ClearLogin(string root) {
+   string expected="\""+Path.Combine(Root(root),"VK03Studio.exe")+"\" --login";
+   using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run",true)) {
+    if(key!=null && String.Equals(key.GetValue("VK03Studio") as string,expected,StringComparison.OrdinalIgnoreCase))
+     key.DeleteValue("VK03Studio",false);
+   }
   }
   public static bool Running(string root) {
    foreach(var process in Process.GetProcessesByName("VK03Studio"))using(process)try{if(process.MainModule.FileName.Equals(System.IO.Path.Combine(root,"VK03Studio.exe"),StringComparison.OrdinalIgnoreCase))return true;}catch{return true;}
@@ -90,8 +103,15 @@ namespace VK03StudioRemoval {
    if(!Convert.ToBoolean(grant["approved"])||Convert.ToInt64(grant["expires"])<DateTime.UtcNow.Ticks)throw new IOException("卸载确认已失效，请重新打开卸载程序。");
    string root=Convert.ToString(grant["root"]);if(Removal.Hash(System.IO.Path.Combine(root,"files.sha256.json"))!=Convert.ToString(grant["manifest"]))throw new IOException("程序清单已改变，请重新确认。");
    try{using(var parent=Process.GetProcessById(Convert.ToInt32(grant["parent"])))if(!parent.WaitForExit(10000))throw new IOException("卸载窗口仍在运行，请稍后重试。");}catch(ArgumentException){}
-   if(Removal.Running(root))throw new IOException("VK03 Studio 正在运行，请先退出。");File.Delete(grantPath);var result=Removal.RemoveManaged(root);
+   using(var gate=new OperationLock()) {
+    if(Removal.Running(root))throw new IOException("VK03 Studio 正在运行，请先退出。");
+    if(Removal.Hash(Path.Combine(root,"files.sha256.json"))!=Convert.ToString(grant["manifest"]))throw new IOException("程序清单已改变，请重新确认。");
+    File.Delete(grantPath);
+    var result=Removal.RemoveManaged(root);
+    Removal.ClearLogin(root);
+    Registration.Remove(root);
    MessageBox.Show(result.Retained==0?"卸载完成。您的方案与素材已保留。":"卸载完成。部分已修改或被占用的文件已保留，您可稍后检查程序目录。\r\n您的方案与素材已保留。","VK03 Studio",MessageBoxButtons.OK,MessageBoxIcon.Information);
+   }
   }
  }
 }

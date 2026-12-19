@@ -1,4 +1,4 @@
-﻿VK03 Studio 0.2.1 - third-party notices
+VK03 Studio 0.5.0 - third-party notices
 
 The application source is provided under MIT. Third-party components retain
  their own licenses; the application's MIT license does not relicense them.
@@ -31,3 +31,18 @@ The existing system libusb0 library is loaded only when the user explicitly
 connects a device. It is not copied into this distribution.
 
 Pillow 13.0.0: https://python-pillow.github.io/ (HPND and bundled library notices in licenses/Pillow). Used for cached optional text glow.
+
+Built-in sensor reader (Windows x64, .NET Framework 4.7.2 or newer)
+Unmodified libraries are pinned by hash in sensors/libraries.json. See
+licenses/monitor for license texts and third-party notices including PawnIO.Modules.
+No PawnIO driver, driver installer or external monitor application is bundled.
+LibreHardwareMonitorLib 0.9.6, MPL-2.0
+Source: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701
+RAMSPDToolkit-NDD 1.4.2, MPL-2.0, Florian K.
+Source: https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce
+BlackSharp.Core 1.0.7, MPL-2.0, Florian K.
+Source: https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0
+The MPL-2.0 text is included as licenses/monitor/LHM-LICENSE.txt.
+HidSharp 2.6.4, James F. Bellinger, Apache-2.0, https://software.seekye.com/hidsharp
+System.Memory, System.Buffers, System.Numerics.Vectors, System.Runtime.CompilerServices.Unsafe
+MIT, .NET Foundation and contributors, https://github.com/dotnet/runtime

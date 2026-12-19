@@ -1,6 +1,5 @@
-﻿$ErrorActionPreference='Stop'
-$project=Split-Path -Parent $PSScriptRoot
-[Reflection.Assembly]::LoadFile((Join-Path $project 'uninstall.exe'))|Out-Null
+$ErrorActionPreference='Stop'
+[Reflection.Assembly]::LoadFile((Join-Path (Split-Path $PSScriptRoot -Parent) 'uninstall.exe'))|Out-Null
 $base=[IO.Path]::GetFullPath($PSScriptRoot)
 function Fixture([string]$name,[bool]$extra){
  $root=Join-Path $base ($name+'-'+[Guid]::NewGuid().ToString('N'))

@@ -1,6 +1,6 @@
 # 源码运行与构建
 
-当前分支只维护VK03 Studio，main分支仍是HA面板。发布程序推荐使用Release里的完整win64 ZIP。
+当前分支只维护VK03 Studio，main分支仍是HA面板。可选择安装向导或便携 ZIP。
 
 ## 环境
 
@@ -14,14 +14,14 @@ py -3.12 -m venv .venv
 .venv/Scripts/python.exe app.py --data-dir ./dev-data
 ```
 
-只有用户明确点击连接屏幕后才打开USB。开发时先退出其他控制程序。隔离测试不连接USB，不执行真实媒体/电源动作。
+设备诊断、手动连接及开启后的自动连接都可能访问 USB。开发时先退出其他控制程序。隔离测试不连接USB，不执行真实媒体/电源动作。
+
+构建前可运行 `.venv/Scripts/python.exe prepare_sensors.py` 获取固定版本并校验。离线时可传入官方 0.9.6 LibreHardwareMonitor.zip 路径。
 
 ## 测试
 
 ```powershell
-.venv/Scripts/python.exe tests/test_model.py
-.venv/Scripts/python.exe tests/test_ui.py
-.venv/Scripts/python.exe tests/test_video.py
+.venv/Scripts/python.exe -m unittest discover -s tests -v
 .venv/Scripts/python.exe tools/check_public_tree.py
 ```
 
@@ -41,9 +41,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test_uninstall.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File build_release.ps1
 ```
 
-输出：`dist-0.2.1/VK03Studio/` 与 `releases/standalone-0.2.1/`。完整运行目录必须保留_internal；包内包含uninstall.exe、应用标记、文件哈希清单和第三方许可证。
+输出：`dist-0.5.0/VK03Studio/` 与 `../releases/standalone-0.5.0/`。完整运行目录必须保留_internal；包内包含uninstall.exe、应用标记、文件哈希清单和第三方许可证。
 
-卸载源码改变或EXE缺失时编译；否则可以复用现有uninstall.exe。每次发布仍会重新生成文件清单、版本标记与SHA256SUMS.txt。
+每次构建重新编译卸载器和采集器，校验监控库，生成安装向导和便携 ZIP。每次发布仍会重新生成文件清单、版本标记与SHA256SUMS.txt。
 
 构建规范排除了开发工具的ICU库和系统libusb0.dll，避免误收开发环境文件。运行时使用Windows自带ICU，连接设备时显式加载系统已有的64位libusb0库。Qt自带的FFmpeg解码DLL明确进入运行目录。
 
