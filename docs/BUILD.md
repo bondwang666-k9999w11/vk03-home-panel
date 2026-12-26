@@ -41,7 +41,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test_uninstall.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File build_release.ps1
 ```
 
-输出：`dist-0.5.0/VK03Studio/` 与 `../releases/standalone-0.5.0/`。完整运行目录必须保留_internal；包内包含uninstall.exe、应用标记、文件哈希清单和第三方许可证。
+输出：`dist-0.5.1/VK03Studio/` 与 `../releases/standalone-0.5.1/`。完整运行目录必须保留_internal；包内包含uninstall.exe、应用标记、文件哈希清单和第三方许可证。
 
 每次构建重新编译卸载器和采集器，校验监控库，生成安装向导和便携 ZIP。每次发布仍会重新生成文件清单、版本标记与SHA256SUMS.txt。
 
@@ -60,3 +60,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File build_release.ps1
 | Uninstall.cs | 清单式卸载与文件保留 |
 
 测试与发布只使用自建数据。不要提交运行配置、快捷目标、日志、个人媒体、原厂程序、JSC、.node、驱动安装器、开发环境或完整dist目录。程序ZIP作为Release附件提供。
+
+## 单独构建屏幕诊断工具
+
+在 Windows 10/11 x64 的仓库根目录执行以下命令。使用系统 .NET Framework 4.x 的 C# 编译器，不需要 Python 或 USB 驱动。测试使用模拟设备。仅分发 build/probe/VK03-ScreenProbe-1.0.0-win64.exe，测试程序不随包分发。
+
+```powershell
+powershell.exe -NoProfile -File tools/build_probe.ps1 -Test
+```
+
+工具使用 Windows SetupAPI 和 Configuration Manager 枚举当前设备，读取[设备属性](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdigetdevicepropertyw)和[驱动版本](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-device-driverversion)。报告字段由白名单生成。

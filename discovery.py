@@ -2,11 +2,15 @@
 import ctypes
 from contextlib import ExitStack
 from dataclasses import dataclass
+from panel_match import Ambiguous, paired_devices
 
 DISPLAY = (0x345F, 0x9132)
 TOUCH = (0x374A, 0xA401)
 CHIP = (0xB7, 0x16, 0x0A)
 PORT = 6
+# MS912C video outputs use different screen-enable bits and opposite polarity.
+# Tuple: register, mask, active high. A known port alone never authorizes a write.
+OUTPUTS = {6:(0xF005,0x10,True), 5:(0xF507,0x02,False)}
 
 
 class ConnectionIssue(RuntimeError):
@@ -48,7 +52,7 @@ def node_summary(nodes,phase='PnP'):
 
 def check_nodes(nodes,log=None):
     displays,touches=counts(nodes)
-    if (displays,touches)==(1,1):
+    if displays and touches:
         return
     if log:
         log(node_summary(nodes))
@@ -93,8 +97,9 @@ def check_signature(read, log):
         raise ConnectionIssue('UNSTABLE', '两次读取的芯片或端口不一致。请退出其他控制软件，检查 USB 连接后重试。')
     if chip != CHIP:
         raise ConnectionIssue('CHIP', f'芯片标识 {bytes(chip).hex(" ").upper()} 不在已验证范围，已停止连接。请反馈诊断结果。')
-    if port != PORT:
-        raise ConnectionIssue('PORT', f'芯片匹配，但屏幕端口标识为 {port}（已验证值 6）。未初始化，请反馈诊断结果。')
+    if port not in OUTPUTS:
+        raise ConnectionIssue('PORT', f'芯片匹配，但屏幕端口标识为 {port}，没有匹配的输出配置。未初始化，请反馈诊断结果。')
+    return port
 
 
 @dataclass
@@ -104,6 +109,8 @@ class Match:
     control: bytes
     touch: bytes
     nodes: frozenset
+    multiple: bool = False
+    exact_endpoint: bool = False
 
 
 def enumerate_match(stack: ExitStack, hid, usb, backend, log,wait=None,diagnostic=False):
@@ -142,10 +149,27 @@ def enumerate_match(stack: ExitStack, hid, usb, backend, log,wait=None,diagnosti
     check_nodes(nodes)
     if not displays:
         raise ConnectionIssue('USB-DRIVER', 'Windows 已发现屏幕，但 libusb0 看不到 345F:9132。请核对显示接口的兼容驱动。', True)
+    multiple=max(counts(nodes))>1
+    if multiple:
+        reason='count-mismatch'
+        try:
+            if len(displays)!=counts(nodes)[0]:
+                raise Ambiguous
+            reason='unresolved'
+            selected,controls,touches=paired_devices(nodes, displays, controls, touches)
+            if not controls or not touches:
+                reason='hid-mismatch'
+                raise Ambiguous
+        except (OSError,AttributeError,ValueError,TypeError,NotImplementedError) as exc:
+            log('USB topology='+reason)
+            raise ConnectionIssue('MULTIPLE','多屏连接无法唯一对应同一 USB 集线器上的显示和触摸接口。未选择设备，请导出诊断报告。') from exc
+        log('USB topology=unique-siblings')
+        displays=[selected]
     if len(displays) != 1:
         raise ConnectionIssue('USB-AMBIGUOUS', '存在多个 USB 显示候选，无法安全配对，已停止。')
     dev = displays[0]
     interfaces = []
+    exact=False
     try:
         config=dev.get_active_configuration()
     except OSError as exc:
@@ -155,7 +179,8 @@ def enumerate_match(stack: ExitStack, hid, usb, backend, log,wait=None,diagnosti
         log(f'USB interface={interface.bInterfaceNumber} alt={interface.bAlternateSetting} endpoints={endpoints}')
         if interface.bAlternateSetting == 0 and (4, 2) in endpoints:
             interfaces.append(interface.bInterfaceNumber)
+            exact=interface.bInterfaceNumber==3 and endpoints==[(4,2)]
     if len(interfaces) != 1:
         raise ConnectionIssue('ENDPOINT', f'USB 显示接口匹配数 {len(interfaces)}（需要唯一 Bulk OUT 04），已停止。')
     return Match(dev, interfaces[0], hid_candidates(controls, True, log),
-                 hid_candidates(touches, False, log), nodes)
+                 hid_candidates(touches, False, log), nodes, multiple, exact)

@@ -84,7 +84,8 @@ class Logic(unittest.TestCase):
         worker.command,worker.read,worker.write=MagicMock(),MagicMock(return_value=0x39),MagicMock()
         self.assertTrue(worker.request_sleep())
         worker.stream()
-        worker.command.assert_called_once_with([166,5,0],0xc555,.01)
+        self.assertEqual([x.args for x in worker.command.call_args_list],
+                         [([166,5,0],0xc555,.01),([166,4,0],0xc555,.01)])
         worker.write.assert_called_once_with(0xf005,0x29)
 
 
@@ -276,6 +277,8 @@ class NewStudio(unittest.TestCase):
         self.assertTrue(w.suspended)
         w.device=None
         w.power_event(18)
+        self.assertFalse(w.connect_timer.isActive())
+        w.power_event(7)
         self.assertTrue(w.connect_timer.isActive())
         w.disconnect_device()
         self.assertFalse(w.connect_timer.isActive())

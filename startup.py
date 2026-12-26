@@ -29,6 +29,10 @@ class StartupControls:
             row.addWidget(widget)
         layout.addLayout(row)
         layout.addWidget(self.login_hint)
+        self.login_tray=QCheckBox('登录启动时直接进入托盘（手动打开仍显示主窗口）')
+        self.login_tray.setChecked(self.options.get('login_tray',True))
+        self.login_tray.toggled.connect(self.change_options)
+        layout.addWidget(self.login_tray)
         self.run_at_login.toggled.connect(self.change_login)
         self.refresh_login()
 

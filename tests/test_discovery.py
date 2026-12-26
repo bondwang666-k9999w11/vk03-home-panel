@@ -333,5 +333,166 @@ class DiscoveryTests(unittest.TestCase):
         self.hid.assert_not_called()
         self.claim.assert_not_called()
 
+
+    def panel(self,port=5,model=b'MCVKC030360*0960'):
+        self.worker.read.side_effect=[*CHIP,port]*2+[0xad,0xaf]
+        self.ctrl.send_feature_report.return_value=9
+        raw=(b'\x5a\xa5\x1b'+model+b'X1234').ljust(24,b'\0')
+        self.ctrl.get_feature_report.side_effect=[b'\x00'+raw[i:i+8] for i in (0,8,16)]*2
+
+    def multiple(self,serial='OTHER',same_hub=False):
+        self.nodes.return_value=NODES|{r'USB\VID_345F&PID_9132\OTHER'}
+        self.extra=MagicMock(serial_number=serial)
+        self.usb.serial_number='A'
+        self.find.return_value=[self.extra,self.usb]
+        self.controls[0]=dict(CONTROL,path=b'cooler')
+        self.touches=[TOUCH]
+        api=self.enterContext(patch('panel_match.Parents')).return_value
+        api.locate.side_effect=lambda name:name.split('\\')[-1]
+        api.parent.side_effect={'A':1,'B':1,'OTHER':1 if same_hub else 2,
+                                1:0,2:0,0:0,10:'A',20:'B',30:'OTHER'}.__getitem__
+        api.interface.side_effect={b'control':10,b'touch':20,b'cooler':30}.__getitem__
+        self.panel(6)
+
+    def test_port5_readonly_double_model(self):
+        self.panel()
+        self.worker.diagnostic=True
+        self.worker.run()
+        self.assertFalse(self.errors,self.worker.report)
+        self.assertIn('Panel model=VK03-360x960',self.worker.report)
+        self.assertNotIn('X1234',str(self.worker.report))
+        self.assertEqual([m.args[0] for m in self.ctrl.send_feature_report.call_args_list],
+                         [bytes([0,245,0,31,n,0,0,0,0]) for n in (224,232,240)]*2)
+        self.claim.assert_not_called()
+        self.worker.initialize.assert_not_called()
+        self.worker.write.assert_not_called()
+        self.worker.send.assert_not_called()
+
+    def test_port5_inverted_screen_switch_preserves_bits(self):
+        self.panel()
+        del self.worker.initialize
+        self.worker.run()
+        self.assertFalse(self.errors,self.worker.report)
+        self.assertEqual([c.args for c in self.worker.write.call_args_list],
+                         [(0xdeee,1),(0xf507,0xaf),(0xf507,0xad)])
+        self.worker.stream.assert_called_once()
+
+    def test_port5_full_init_and_followup(self):
+        self.panel()
+        del self.worker.initialize, self.worker.send
+        self.usb.write.side_effect=lambda ep,chunk,timeout:len(chunk)
+        img=QImage(960,360,QImage.Format_RGB32)
+        img.fill(0xffffffff)
+        self.worker.submit(img)
+        self.worker.stream.side_effect=lambda:self.worker.send(img,0)
+        with patch('device.time.sleep'):
+            self.worker.run()
+        self.assertFalse(self.errors,self.worker.report)
+        self.assertIn('Video profile=UYVY/22/691216',self.worker.report)
+        self.assertEqual([c.args[0] for c in self.worker.command.call_args_list],[
+            [166,3,3],[166,7,1],[166,5,0],[166,4,0],[166,3,3],
+            [166,1,1,104,3,192,34,0],[166,2,160,0,1,104,3,192],[166,4,1],[166,5,1]])
+        payloads=[c.args[1] for c in self.usb.write.call_args_list]
+        self.assertEqual(list(map(len,payloads)),[524288,166928,0]*2)
+        self.assertEqual(payloads[0][8:12],bytes([128,235,128,235]))
+        self.assertTrue(payloads[:3]==payloads[3:])
+        self.assertEqual([c.args[0][1:4] for c in self.ctrl.send_feature_report.call_args_list[-2:]],
+                         [bytes([166,0,1]),bytes([166,0,0])])
+
+    def test_port6_unmodified_init_sequence(self):
+        del self.worker.initialize
+        self.worker.read.side_effect=GOOD+[0x31,0x21]
+        with patch('device.time.sleep'):
+            self.worker.run()
+        self.assertFalse(self.errors,self.worker.report)
+        self.assertIn('Video profile=BGR888/11/1036816',self.worker.report)
+        self.assertEqual([c.args[0] for c in self.worker.command.call_args_list],[
+            [166,3,3],[166,7,1],[166,5,0],[166,4,0],
+            [166,1,1,104,3,192,17,0],[166,2,160,0,1,104,3,192],[166,4,1],[166,5,1]])
+        self.assertEqual([c.args for c in self.worker.write.call_args_list],
+                         [(0xdeee,1),(0xf005,0x21),(0xf005,0x31)])
+        self.assertEqual(len(self.worker.send.call_args.args[0]),1036816)
+
+    def test_bad_uyvy_stops_before_init(self):
+        self.panel()
+        with patch('device.uyvy_body',return_value=b'bad'):
+            self.blocked('FRAME')
+        self.worker.command.assert_not_called()
+
+    def test_port5_wrong_panel_size_blocked(self):
+        self.panel(model=b'MCVKC030480*0480')
+        self.blocked('[MODEL]')
+        self.assertFalse(self.worker.retryable)
+        self.claim.assert_not_called()
+
+    def test_port5_second_header_short(self):
+        self.panel()
+        self.ctrl.get_feature_report.side_effect=list(self.ctrl.get_feature_report.side_effect)[:3]+[b'\x00']
+        self.blocked('[MODEL]')
+        self.claim.assert_not_called()
+
+    def test_port5_unconfirmed_interface(self):
+        self.panel()
+        self.usb.get_active_configuration.return_value=[interface(2)]
+        self.blocked('[ENDPOINT]')
+        self.ctrl.send_feature_report.assert_not_called()
+
+    def test_port5_hotplug_before_model(self):
+        self.panel()
+        self.nodes.side_effect=[NODES,frozenset()]
+        self.blocked('[CHANGED]')
+        self.ctrl.send_feature_report.assert_not_called()
+
+    def test_unique_siblings_cooler_is_first(self):
+        self.multiple()
+        self.worker.run()
+        self.assertFalse(self.errors,self.worker.report)
+        self.claim.assert_called_once_with(self.usb,3)
+        self.ctrl.open_path.assert_called_once_with(b'control')
+        self.extra.get_active_configuration.assert_not_called()
+        self.touch.open_path.assert_called_once_with(b'touch')
+        self.assertNotIn('OTHER',str(self.worker.report))
+
+    def test_multi_cannot_guess_by_order_or_chip(self):
+        self.multiple(same_hub=True)
+        self.blocked('[MULTIPLE]')
+        self.hid.assert_not_called()
+
+    def test_multi_duplicate_serial_blocked(self):
+        self.multiple(serial='A')
+        self.blocked('[MULTIPLE]')
+        self.hid.assert_not_called()
+
+    def test_multi_port6_wrong_model(self):
+        self.multiple()
+        self.panel(6,b'MCVKA010480*0480')
+        self.blocked('[MODEL]')
+        self.claim.assert_not_called()
+
+    def test_multi_missing_serial_never_selects(self):
+        self.multiple()
+        self.usb.serial_number=None
+        self.blocked('[MULTIPLE]')
+        self.hid.assert_not_called()
+
+    def test_multi_stale_usb_descriptor_blocked(self):
+        self.multiple(serial='STALE')
+        self.blocked('[MULTIPLE]')
+        self.assertIn('USB topology=unresolved',self.worker.report)
+        self.hid.assert_not_called()
+
+    def test_multi_changed_before_hid(self):
+        self.multiple()
+        self.nodes.side_effect=[self.nodes.return_value,NODES]
+        self.blocked('[CHANGED]')
+        self.hid.assert_not_called()
+
+    def test_multi_hotplug_before_claim(self):
+        self.multiple()
+        nodes=self.nodes.return_value
+        self.nodes.side_effect=[nodes,nodes,nodes,NODES]
+        self.blocked('[CHANGED]')
+        self.claim.assert_not_called()
+
 if __name__ == '__main__':
     unittest.main()

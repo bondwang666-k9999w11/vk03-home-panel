@@ -29,6 +29,7 @@ ISSUES = {
     'UNSTABLE':'两轮芯片或端口读数不一致。',
     'CHIP':'芯片标识不在已验证范围。',
     'PORT':'端口标识不在已验证范围。',
+    'MODEL':'未能核对 VK03 360×960 型号，未初始化。',
     'CHANGED':'校验期间 USB 设备发生变化。',
     'FRAME':'首帧准备失败，未初始化屏幕。',
     'USB-ENUM':'Windows 已发现设备，USB 驱动枚举失败。',
@@ -51,6 +52,9 @@ ISSUES = {
 USB_FIELDS = tuple(re.compile(expr,re.ASCII) for expr in (
     r'(?:PnP|After|Initial) display=\d{1,4} touch=\d{1,4}',
     r'After PnP unavailable',
+    r'Video profile=(?:UYVY/22/691216|BGR888/11/1036816)',
+    r'USB topology=(?:unique-siblings|count-mismatch|unresolved|hid-mismatch)',
+    r'Panel model=(?:unverified|VK03-360x960)',
     r'PnP display=\d{1,4} touch=\d{1,4}; libusb=\d{1,4} HID control=\d{1,4} touch=\d{1,4}',
     r'USB interface=\d{1,3} alt=\d{1,3} endpoints=\[(?:\(\d{1,3}, [0-3]\)(?:, \(\d{1,3}, [0-3]\))*)?\]',
     r'(?:控制|触摸) HID: interface=-?\d{1,3} usage=\((?:\d{1,5}|None), (?:\d{1,5}|None)\)',
@@ -228,6 +232,7 @@ def make_report(w,root,version):
            f'{windows_version()}  ·  Studio {64 if sys.maxsize>2**32 else 32} 位',
            '目标设备 VK03  ·  960 × 360  ·  '+('管理员权限' if w.app_admin else '普通权限'),
            '', '【设备与连接】']
+    lines.append('小屏翻转 180°  ·  '+switch(w.rotate_180))
     if w.wake_pending:
         lines.append('等待唤醒通知' if w.suspended else '等待旧连接释放')
     elif w.connect_timer.isActive():
@@ -276,6 +281,7 @@ def make_report(w,root,version):
             desc='—  ·  '+unavailable(key,driver,access,files_ok,reader)
         lines.append(name+'    '+desc)
     lines+=['','【启动与输出】','Windows 登录启动项  ·  '+login_info(w.login).summary(),
+            '登录时进入托盘  ·  '+switch(w.login_tray),
             '本次启动  ·  '+('登录启动参数' if w.from_login else '普通启动'),
             f'自动连接 {switch(w.auto_connect)}  ·  断线重连 {switch(w.auto_reconnect)}  ·  睡眠熄屏 {switch(w.sleep_off)}']
     fps=w.doc.get('fps')

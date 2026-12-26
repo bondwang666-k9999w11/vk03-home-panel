@@ -139,15 +139,24 @@ def load_options(folder):
     opts={k: data.get(k, v) for k, v in DEFAULTS.items()}
     if data.get('player') in ('auto','system','netease','qq'):
         opts['player']=data['player']
+    for name,default in (('rotate_180',False),('login_tray',True)):
+        if name in data:
+            if type(data[name]) is not bool:
+                raise ValueError('选项格式错误')
+            opts[name]=data[name]
     if data.get('built_in_sensors') is False:
         opts['built_in_sensors']=False
     return opts
 
 
-def save_options(folder, connect, reconnect, sleep_off=False, player="auto",built_in_sensors=True):
+def save_options(folder, connect, reconnect, sleep_off=False, player="auto",built_in_sensors=True,*,rotate_180=False,login_tray=True):
     path = Path(folder) / 'options.json'
     tmp = path.with_suffix('.tmp')
     data={'auto_connect':connect,'auto_reconnect':reconnect,'sleep_off':sleep_off,'player':player}
+    if rotate_180:
+        data['rotate_180']=True
+    if not login_tray:
+        data['login_tray']=False
     if not built_in_sensors:
         data['built_in_sensors']=False
     tmp.write_text(json.dumps(data),encoding='utf8')

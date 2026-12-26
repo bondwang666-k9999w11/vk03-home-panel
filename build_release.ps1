@@ -11,7 +11,7 @@ $dir=Join-Path $root 'sensors'
 if($LASTEXITCODE -ne 0){throw 'Sensor helper build failed'}
 & $python (Join-Path $root 'prepare_sensors.py') --record-collector
 if($LASTEXITCODE -ne 0){throw 'Sensor manifest generation failed'}
-& $python -m PyInstaller --noconfirm --distpath (Join-Path $root 'dist-0.5.0') --workpath (Join-Path $root 'build') (Join-Path $root 'VK03Studio.spec')
+& $python -m PyInstaller --noconfirm --distpath (Join-Path $root 'dist-0.5.1') --workpath (Join-Path $root 'build') (Join-Path $root 'VK03Studio.spec')
 if($LASTEXITCODE -ne 0){throw 'Application build failed'}
 & $python (Join-Path $root 'package.py')
 if($LASTEXITCODE -ne 0){throw 'Packaging failed'}

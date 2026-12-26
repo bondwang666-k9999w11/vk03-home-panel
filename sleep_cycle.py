@@ -1,9 +1,19 @@
 """Sleep hand-off between Windows notifications, USB release and the existing retry timer."""
+import ctypes
+from PySide6.QtCore import QTimer
 from collections import deque
 from datetime import datetime
 
 SUSPEND=4
-RESUME=(7,18)  # PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC
+USER_RESUME=7
+AUTO_RESUME=18
+
+
+def last_input():
+    # Session-local input time only. Do not capture keys, mouse coordinates or text.
+    data=(ctypes.c_uint32*2)(8,0)
+    return data[1] if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(data)) else None
+
 POWER_NOTES={
     'suspend':'已收到睡眠通知，正在关闭小屏显示',
     'paused':'睡眠前暂停连接任务，未发送熄屏指令',
@@ -11,7 +21,8 @@ POWER_NOTES={
     'unconfirmed':'已发送熄屏指令，未确认显示关闭标志',
     'failed':'熄屏期间 USB 通信中断，未确认显示状态',
     'expired':'熄屏超时，已取消未执行的指令',
-    'wake':'已收到唤醒通知',
+    'background':'系统自动唤醒，等待用户操作后再恢复小屏',
+    'wake':'已收到交互唤醒通知',
     'release':'等待旧连接释放，暂不打开新连接',
     'verify':'正在等待唤醒后的设备校验',
     'continue':'唤醒后继续原连接任务',
@@ -30,6 +41,20 @@ class SleepCycle:
         self.paused_retry=False   # resume a previous timer without granting a new connection
         self.wake_retry=False     # restoring an explicitly enabled sleep cycle
         self.power_history=deque(maxlen=12)
+        self.interaction_timer=QTimer(self)
+        self.interaction_timer.setInterval(750)
+        self.interaction_timer.timeout.connect(self.check_interaction)
+        self.resume_stamp=None
+
+    def check_interaction(self):
+        if self.quitting or self.manual_disconnect or not self.suspended:
+            self.interaction_timer.stop()
+            return
+        stamp=last_input()
+        if stamp is not None and self.resume_stamp is not None and stamp!=self.resume_stamp:
+            self.power_event(USER_RESUME)
+        elif stamp is not None:
+            self.resume_stamp=stamp
 
     def note_power(self,code):
         if code not in POWER_NOTES:
@@ -45,6 +70,7 @@ class SleepCycle:
         if self.quitting or self.manual_disconnect:
             return
         if event==SUSPEND:
+            self.interaction_timer.stop()
             if not self.sleep_off.isChecked() or self.suspended:
                 return
             if self.wake_pending:
@@ -80,7 +106,17 @@ class SleepCycle:
                     if worker.sleep_result=='pending':
                         self.note_power('expired')
             return
-        if event in RESUME and self.suspended:
+        if event==AUTO_RESUME and self.suspended:
+            # Windows maintenance can wake a PC without anyone at the desktop.
+            if self.device is not None:
+                self.device.expire_sleep()
+            if not self.interaction_timer.isActive():
+                self.resume_stamp=last_input()
+                self.interaction_timer.start()
+                self.note_power('background')
+            return
+        if event==USER_RESUME and self.suspended:
+            self.interaction_timer.stop()
             self.suspended=False
             self.note_power('wake')
             if self.device is not None:

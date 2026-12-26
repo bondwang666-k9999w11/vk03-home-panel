@@ -3,26 +3,58 @@ Import is passive. Only an explicit DeviceWorker.start() opens hardware.
 """
 import struct, time, queue, threading, os, logging
 from contextlib import ExitStack
-from discovery import ConnectionIssue, enumerate_match, check_signature, present_usb, check_nodes, node_summary
+from panel_match import panel_prefix
+from discovery import OUTPUTS, PORT, ConnectionIssue, enumerate_match, check_signature, present_usb, check_nodes, node_summary
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage, QTransform
 
 
-def encode_frame(image):
+# UYVY profile based on the MCVKC03 port 5 observations in vk-cool-lite
+# f40161a (see licenses/vk-cool-lite-MIT.txt). The port 6 path is independent.
+def uyvy_body(rgb):
+    from PIL import Image, ImageMath
+    # Work on pairs in *physical* scan order. Use signed 32-bit sums so the
+    # two pixels share chroma before rounding (limited-range BT.601).
+    def pairs(channel):
+        even, odd = (Image.frombytes('L',(180,960),rgb[i::6])
+                     for i in (channel,channel+3))
+        return ImageMath.lambda_eval(lambda c: c['even']+c['odd'], even=even, odd=odd)
+    r,g,b = map(pairs,(0,1,2))
+    def chroma(cr,cg,cb):
+        return ImageMath.lambda_eval(
+            lambda c: (c['r']*cr+c['g']*cg+c['b']*cb+(128<<9)+256)>>9,
+            r=r,g=g,b=b).convert('L').tobytes()
+    out=bytearray(360*960*2)
+    out[0::4]=chroma(-38,-74,112)
+    out[2::4]=chroma(112,-94,-18)
+    # Pillow rounds positive matrix results to nearest, including the 0.5 tie.
+    out[1::2]=Image.frombytes('RGB',(360,960),rgb).convert(
+        'L',(66/256,129/256,25/256,16)).tobytes()
+    return bytes(out)
+
+
+def encode_frame(image,rotate_180=False,port=PORT):
     if image.width()!=960 or image.height()!=360:raise ValueError('Expected 960x360')
-    physical=image.transformed(QTransform().rotate(90)).convertToFormat(QImage.Format.Format_BGR888)
+    if port not in (5,6):raise ValueError('Unknown output profile')
+    fmt=QImage.Format.Format_RGB888 if port==5 else QImage.Format.Format_BGR888
+    physical=image.transformed(QTransform().rotate(-90 if rotate_180 else 90)).convertToFormat(fmt)
     body=bytes(physical.constBits())
     if len(body)!=360*960*3:raise ValueError('Unexpected image stride')
+    if port==5:
+        body=uyvy_body(body)
+        if len(body)!=360*960*2 or b'\xff' in body:
+            raise ValueError('Invalid UYVY payload')
     header=bytearray(struct.pack('<I',255)+b'\0\0\0\0');header[5]=360>>4;header[6]=((360&15)<<4)|(960>>8);header[7]=960&255
     return bytes(header)+body.replace(b'\xff',b'\xfe')+bytes([255,192,0,0,0,0,0,0])
 
 
-def touch_point(data):
+def touch_point(data,rotate_180=False):
     if len(data)<7: return None
     if data[1]==0:return ('up',None)
     x=data[3]|data[4]<<8;y=data[5]|data[6]<<8
     if x>4095 or y>4095:return None
+    if rotate_180:x,y=4095-x,4095-y
     return ('contact',(y*959/4095,(4095-x)*359/4095))
 
 class DeviceWorker(QThread):
@@ -30,6 +62,8 @@ class DeviceWorker(QThread):
     def __init__(self,parent=None,diagnostic=False):
         super().__init__(parent);self.frames=queue.Queue(1);self.stop_flag=threading.Event();self.control=None;self.touch=None;self.usb=None;self.interface=None;self.reader=None;self.count=0
         self.diagnostic = diagnostic
+        self.rotate_180 = False
+        self.port = PORT
         self.retryable = False
         self.wait_for_usb = False
         self.issue = ''
@@ -72,12 +106,26 @@ class DeviceWorker(QThread):
             if self.read(register)==0:return
             time.sleep(.005)
         raise RuntimeError('屏幕初始化等待超时')
+    def switch_output(self,enabled):
+        register,mask,active_high=OUTPUTS[self.port]
+        value=self.read(register)
+        if self.stage=='睡眠熄屏':
+            self.check_sleep_window()
+        self.write(register,value|mask if enabled==active_high else value&~mask)
+
     def initialize(self):
+        if self.port not in OUTPUTS:
+            raise ValueError('Unknown output profile')
         self.command([166,3,3],0xc558,.01);self.write(0xdeee,1);self.command([166,7,1],0xc454,.1);self.command([166,5,0],0xc555,.01)
-        self.write(0xf005,self.read(0xf005)&~16);self.command([166,4,0],0xc555);time.sleep(.05)
-        self.command([166,1,1,104,3,192,17,0],0xc555);self.command([166,2,160,0,1,104,3,192],0xc557);self.command([166,4,1],0xc555)
+        self.switch_output(False);self.command([166,4,0],0xc555);time.sleep(.05)
+        if self.port==5:
+            # Restart the transfer mode after stopping the old stream, before VIC 160.
+            self.command([166,3,3],0xc558,.01)
+        self.command([166,1,1,104,3,192,0x22 if self.port==5 else 0x11,0],0xc555)
+        self.command([166,2,160,0,1,104,3,192],0xc557)
+        self.command([166,4,1],0xc555)
     def send(self,image,fid):
-        frame=image if isinstance(image,bytes) else encode_frame(image)
+        frame=image if isinstance(image,bytes) else encode_frame(image,self.rotate_180,self.port)
         if self.stop_flag.is_set() and not self.initializing:
             return
         # Never leave a partial frame solely because the UI requested a disconnect.
@@ -86,14 +134,16 @@ class DeviceWorker(QThread):
             n=self.usb.write(4,frame[offset:offset+0x80000],timeout=1500)
             if not 0 < n <= min(0x80000,len(frame)-offset):raise RuntimeError('USB传输中断')
             offset+=n
-        self.usb.write(4,b'',timeout=1500);self.feature([166,0,fid,100,0,0,0,0]);self.count+=1
+        if self.usb.write(4,b'',timeout=1500)!=0:
+            raise RuntimeError('USB 帧尾写入失败')
+        self.feature([166,0,fid,100,0,0,0,0]);self.count+=1
     def read_touch(self):
         down=False;last=(0,0)
         try:
             while not self.stop_flag.is_set() and not self.reader_stop.is_set():
                 packet=self.touch.read(64,20)
                 if not packet:continue
-                parsed=touch_point(packet)
+                parsed=touch_point(packet,self.rotate_180)
                 if not parsed:continue
                 phase,point=parsed
                 if phase=='up':
@@ -127,6 +177,8 @@ class DeviceWorker(QThread):
         self.usb, self.interface = match.usb, match.interface
         if self.stop_flag.is_set():
             return
+        if match.multiple and present_usb()!=match.nodes:
+            raise ConnectionIssue('CHANGED','配对期间设备发生变化，未打开控制接口。',True)
         self.stage = '打开控制 HID'
         self.control = hid.device()
         try:
@@ -136,7 +188,20 @@ class DeviceWorker(QThread):
         stack.callback(self.control.close)
         self.stage = '读取芯片和端口'
         try:
-            check_signature(self.read, self.log)
+            self.port=check_signature(self.read, self.log)
+            if self.port==5 or match.multiple:
+                if not match.exact_endpoint:
+                    raise ConnectionIssue('ENDPOINT','此输出需要接口 3 和唯一的 Bulk OUT 04。未初始化。')
+                if present_usb()!=match.nodes:
+                    raise ConnectionIssue('CHANGED','校验期间设备发生变化，未初始化。',True)
+                for _ in range(2):
+                    if not panel_prefix(self.control,self.stop_flag):
+                        if self.stop_flag.is_set():
+                            return
+                        self.log('Panel model=unverified')
+                        raise ConnectionIssue('MODEL','未能核对 VK03 360×960 型号。已停止连接，请导出诊断报告。')
+                self.log('Panel model=VK03-360x960')
+            self.log('Video profile=UYVY/22/691216' if self.port==5 else 'Video profile=BGR888/11/1036816')
         except ConnectionIssue:
             raise
         except (OSError,RuntimeError) as exc:
@@ -160,7 +225,7 @@ class DeviceWorker(QThread):
         self.stage = '准备首帧'
         # Encoding can fail even for a correctly sized image. Finish it before display disable.
         try:
-            first = encode_frame(self.frames.get(timeout=3))
+            first = encode_frame(self.frames.get(timeout=3),self.rotate_180,self.port)
         except queue.Empty as exc:
             raise ConnectionIssue('FRAME','等待首帧超时，未初始化屏幕。') from exc
         except Exception as exc:
@@ -177,7 +242,7 @@ class DeviceWorker(QThread):
             self.stage = '发送首帧'
             self.send(first, 1)
             self.stage = '开启画面'
-            self.write(0xf005, self.read(0xf005) | 16)
+            self.switch_output(True)
             self.command([166, 5, 1], 0xc555, .01)
         finally:
             self.initializing = False
@@ -210,15 +275,19 @@ class DeviceWorker(QThread):
         self.check_sleep_window()
         self.command([166,5,0],0xc555,.01)
         self.check_sleep_window()
-        original=self.read(0xf005)
-        self.check_sleep_window()
-        self.write(0xf005,original&~16)
+        self.switch_output(False)
+        # Port 5 uses video off + active-low gate. Keep the port 6 stop separate.
+        if self.port==6:
+            self.check_sleep_window()
+            self.command([166,4,0],0xc555,.01)
         self.log('已发送睡眠关闭显示指令')
         # Read back the same enable bit used by initialize. This cannot verify backlight.
         self.check_sleep_window()
-        value=self.read(0xf005)
+        register,mask,active_high=OUTPUTS[self.port]
+        value=self.read(register)
         self.check_sleep_window()
-        self.sleep_result='unconfirmed' if value&16 else 'confirmed'
+        enabled=bool(value&mask)==active_high
+        self.sleep_result='unconfirmed' if enabled else 'confirmed'
 
     def stream(self):
         self.stage = '持续传输'

@@ -121,6 +121,24 @@ class SleepWorkerTests(unittest.TestCase):
         self.assertEqual(w.issue,'EARLY-LOSS')
         self.assertFalse(w.retryable)
 
+    def test_port5_reads_active_low_without_port6_transfer_stop(self):
+        w=self.w
+        w.port=5
+        w.read.side_effect=[0x94,0x96]
+        w.request_sleep()
+        w.run()
+        w.write.assert_called_once_with(0xf507,0x96)
+        self.assertEqual(w.sleep_result,'confirmed')
+        self.assertEqual([c.args[0] for c in w.command.call_args_list],[[166,5,0]])
+
+    def test_no_transfer_stop_if_resume_arrives_during_output_write(self):
+        w=self.w
+        w.write.side_effect=lambda *_:w.expire_sleep()
+        w.request_sleep()
+        w.run()
+        w.command.assert_called_once_with([166,5,0],0xc555,.01)
+        self.assertEqual(w.issue,'SLEEP-TIMEOUT')
+
     def test_stopped_worker_rejects_request(self):
         self.w.stop()
         self.assertFalse(self.w.request_sleep())
@@ -201,6 +219,7 @@ class PowerTests(unittest.TestCase):
         w=self.w
         w.power_event(4)
         w.power_event(18)
+        w.power_event(7)
         self.assertFalse(w.connect_timer.isActive())
         w.device=DeviceWorker(diagnostic=True)
         w.manual_disconnect=False
@@ -233,8 +252,35 @@ class PowerTests(unittest.TestCase):
         self.assertIsNone(w.power_armed)
         self.assertIsNone(w.music_panel)
         self.assertTrue(w.wake_retry)
-        self.assertEqual(worker.command.call_count,1)
+        self.assertEqual([args.args[0] for args in worker.command.call_args_list],[[166,5,0],[166,4,0]])
         self.assertEqual(worker.write.call_count,1)
+
+    def test_background_resume_waits_for_input_without_usb(self):
+        w=self.w
+        self.suspended_worker()
+        with patch('sleep_cycle.last_input',side_effect=[11,11,12]):
+            w.power_event(18)
+            w.power_event(18)
+            w.check_interaction()
+            self.assertTrue(w.suspended)
+            self.assertTrue(w.interaction_timer.isActive())
+            self.assertFalse(w.connect_timer.isActive())
+            w.check_interaction()
+            self.assertFalse(w.interaction_timer.isActive())
+            self.assertTrue(w.connect_timer.isActive())
+            self.assertTrue(w.wake_retry)
+
+    def test_background_resume_cancel_and_repeat_suspend(self):
+        w=self.w
+        self.suspended_worker()
+        w.power_event(18)
+        w.power_event(4)
+        self.assertFalse(w.interaction_timer.isActive())
+        w.power_event(18)
+        w.disconnect_device()
+        w.power_event(7)
+        self.assertFalse(w.interaction_timer.isActive())
+        self.assertFalse(w.connect_timer.isActive())
 
     def test_old_worker_finishes_before_resume(self):
         w=self.w
@@ -278,6 +324,7 @@ class PowerTests(unittest.TestCase):
         eventually(lambda:w.device is None)
         self.assertEqual(w.last_failure.error,'SLEEP-USB')
         w.power_event(18)
+        w.power_event(7)
         for _ in range(7):
             self.attempt('PNP-MISSING')
             self.assertTrue(w.waiting_usb)
@@ -295,6 +342,7 @@ class PowerTests(unittest.TestCase):
         self.suspended_worker()
         w.connect_device()
         w.power_event(18)
+        w.power_event(7)
         self.assertFalse(w.wake_pending)
         self.assertFalse(w.connect_timer.isActive())
         self.assertTrue(w.manual_disconnect)
@@ -303,6 +351,7 @@ class PowerTests(unittest.TestCase):
         w=self.w
         self.suspended_worker()
         w.power_event(18)
+        w.power_event(7)
         self.attempt('PNP-MISSING')
         w.sleep_off.setChecked(False)
         self.assertTrue(w.manual_disconnect)
@@ -315,6 +364,7 @@ class PowerTests(unittest.TestCase):
         for code in ('PORT','CHIP','DISPLAY','EARLY-LOSS','MULTIPLE'):
             self.suspended_worker()
             w.power_event(18)
+            w.power_event(7)
             self.attempt(code,False)
             self.assertFalse(w.connect_timer.isActive())
             self.assertFalse(w.wake_retry)
@@ -325,6 +375,7 @@ class PowerTests(unittest.TestCase):
         w=self.w
         self.suspended_worker()
         w.power_event(18)
+        w.power_event(7)
         for _ in range(5):
             self.attempt('USB-DRIVER')
         self.assertFalse(w.connect_timer.isActive())
@@ -334,6 +385,7 @@ class PowerTests(unittest.TestCase):
         w=self.w
         self.suspended_worker()
         w.power_event(18)
+        w.power_event(7)
         self.conflict.return_value=True
         with patch('app.DeviceWorker') as new:
             w.reconnect_device()
@@ -351,12 +403,14 @@ class PowerTests(unittest.TestCase):
         self.assertTrue(w.paused_retry)
         self.assertFalse(w.connect_timer.isActive())
         w.power_event(18)
+        w.power_event(7)
         self.assertTrue(w.connect_timer.isActive())
         self.assertFalse(w.wake_retry)
         self.assertEqual(w.attempts_left,2)
         w.power_event(4)
         w.auto_connect.setChecked(False)
         w.power_event(18)
+        w.power_event(7)
         self.assertFalse(w.connect_timer.isActive())
 
     def test_repeated_sleep_cycles_and_privacy(self):

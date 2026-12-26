@@ -289,7 +289,12 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         self.sleep_summary=label('仅在小屏已连接时发送熄屏指令。实际背光取决于设备和 USB 供电。',True)
         self.sleep_summary.setVisible(self.sleep_off.isChecked())
         l.addWidget(self.sleep_summary)
-        l=panel(page_layout,'小屏画面亮度')
+        l=panel(page_layout,'小屏方向与亮度')
+        self.rotate_180=QCheckBox('画面和触摸一起翻转 180°（适用于倒装的 VK03-M）')
+        self.rotate_180.setChecked(self.options.get('rotate_180',False))
+        self.rotate_180.toggled.connect(self.change_options)
+        l.addWidget(self.rotate_180)
+        l.addWidget(label('断开后可切换方向，连接时生效。编辑预览始终保持正向。',True))
         l.setSpacing(7)
         self.brightness = QSlider(Qt.Orientation.Horizontal)
         self.brightness.setRange(10, 100)
@@ -312,7 +317,11 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         connect, reconnect = self.auto_connect.isChecked(), self.auto_reconnect.isChecked()
         try:
             player=self.player_choice.currentData()
-            save_options(self.data, connect, reconnect, self.sleep_off.isChecked(), player, self.builtin.isChecked())
+            rotation=self.rotate_180.isChecked()
+            tray_login=self.login_tray.isChecked()
+            save_options(self.data, connect, reconnect, self.sleep_off.isChecked(), player, self.builtin.isChecked(),
+                         rotate_180=rotation,login_tray=tray_login)
+            self.options.update(rotate_180=rotation,login_tray=tray_login)
             if self.builtin.isChecked()!=self.options.get('built_in_sensors',True):
                 self.options['built_in_sensors']=self.builtin.isChecked()
                 self.sensor_retry.setEnabled(self.builtin.isChecked())
@@ -332,6 +341,10 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
             for box, key in ((self.auto_connect, 'auto_connect'), (self.auto_reconnect, 'auto_reconnect')):
                 box.blockSignals(True)
                 box.setChecked(self.options[key])
+                box.blockSignals(False)
+            for box,key,default in ((self.rotate_180,'rotate_180',False),(self.login_tray,'login_tray',True)):
+                box.blockSignals(True)
+                box.setChecked(self.options.get(key,default))
                 box.blockSignals(False)
             self.builtin.blockSignals(True)
             self.builtin.setChecked(self.options.get('built_in_sensors',True))
@@ -390,6 +403,7 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         self.access_note=label('',True)
         self.access_note.setTextFormat(Qt.PlainText)
         layout.addWidget(self.access_note)
+        layout.addWidget(label('登录启动不会自动申请管理员权限。可从托盘右键授权本次采集，退出 Studio 后授权结束。已有可用的 WMI 温度源会自动接入。',True))
         self.refresh_access()
         self.hardware_note=label('正在检测传感器…' if self.builtin.isChecked() else '内置采集已关闭，使用已有的外部数据源。',True)
         self.hardware_note.setTextFormat(Qt.PlainText)
@@ -457,6 +471,10 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         else:
             note='如需 CPU 温度、功耗、风扇和内存温度，可仅授权 StudioSensors.exe。本次有效，不改变 Studio 权限。'
         self.access_note.setText(note)
+        if hasattr(self,'tray_access'):
+            self.tray_access.setVisible(not self.grant.isHidden())
+            self.tray_access.setEnabled(self.grant.isEnabled())
+            self.tray_access.setText('硬件监控 · '+self.grant.text())
 
     def retry_sensors(self):
         if not self.builtin.isChecked() or self.board.token:
@@ -566,8 +584,22 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
             state='未找到匹配会话，请在播放器中启用系统媒体控制并播放一首歌曲。'
         self.media_info.setText(state)
 
+    def present_at_start(self):
+        if (self.from_login and self.login_tray.isChecked() and not self.options_error
+                and not self.load_error and QSystemTrayIcon.isSystemTrayAvailable()
+                and self.tray.isVisible()):
+            # A never-shown widget still needs an HWND for WM_POWERBROADCAST.
+            self.winId()
+            return
+        self.show()
+
+    def restore_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     def build_tray(self):
-        icon=brand_icon();self.setWindowIcon(icon);self.tray=QSystemTrayIcon(icon,self);menu=QMenu();menu.addAction('打开 VK03 Studio',self.showNormal);menu.addAction('保存方案',self.save_doc);menu.addSeparator();menu.addAction('退出',self.quit_app);self.tray.setContextMenu(menu);self.tray.setToolTip('VK03 Studio');self.tray.activated.connect(lambda reason:self.showNormal() if reason==QSystemTrayIcon.ActivationReason.DoubleClick else None);self.tray.show()
+        icon=brand_icon();self.setWindowIcon(icon);self.tray=QSystemTrayIcon(icon,self);menu=QMenu();menu.addAction('打开 VK03 Studio',self.restore_window);menu.addAction('保存方案',self.save_doc);self.tray_access=menu.addAction('硬件监控',self.toggle_board);self.refresh_access();menu.addSeparator();menu.addAction('退出',self.quit_app);self.tray.setContextMenu(menu);self.tray.setToolTip('VK03 Studio');self.tray.activated.connect(lambda reason:self.restore_window() if reason==QSystemTrayIcon.ActivationReason.DoubleClick else None);self.tray.show()
     def message(self,text):
         if 'CloudMusic hotkeys' in str(text) or 'Keyboard busy' in str(text):
             text='请松开按键并检查网易云全局快捷键'
@@ -889,6 +921,7 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         self.connect_button.setText(text)
         self.device_action.setText(text)
         self.diagnose.setEnabled(not busy)
+        self.rotate_180.setEnabled(not busy)
 
     def schedule_retry(self, text, delay):
         self.device_status(text)
@@ -934,6 +967,7 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
                 self.device_error('[FRAME] 首帧绘制失败，未访问小屏。请检查画面设置。')
                 return
         worker = DeviceWorker(self, diagnostic=diagnostic)
+        worker.rotate_180=self.rotate_180.isChecked()
         worker.wait_for_usb=self.waiting_usb
         self.rate_time,self.rate_count=time.monotonic(),0
         self.device = worker
@@ -1078,6 +1112,7 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
 
     def disconnect_device(self,*,wake_failed=False):
         self.end_startup()
+        self.interaction_timer.stop()
         if self.wake_pending or self.wake_retry:
             self.note_power('stopped' if wake_failed else 'cancelled')
         self.suspended=self.wake_pending=self.paused_retry=False
@@ -1234,14 +1269,25 @@ def main():
     window = Studio(folder, start_bridge=not smoke, login=login, from_login=from_login)
     app.aboutToQuit.connect(window.board.stop)
     app.aboutToQuit.connect(window.sensor_reader.close)
-    window.show()
+    window.present_at_start()
     if not smoke and data is None:
         logging.info('Studio %s opened: login=%s auto_connect=%s', STUDIO_VERSION, '--login' in sys.argv, window.auto_connect.isChecked())
         window.schedule_startup()
     if smoke:
         def smoke_finish():
             import json
-            window.render_frame().save(str(folder/'smoke-panel.png'));window.grab().save(str(folder/'smoke-window.png'));(folder/'smoke.json').write_text(json.dumps(dict(ok=True,pages=window.pages.count(),widgets=len(window.doc['widgets']),hardwareOpened=window.device is not None)),encoding='utf8');window.quit_app()
+            from device import encode_frame
+            try:
+                preview=window.render_frame()
+                preview.save(str(folder/'smoke-panel.png'))
+                window.grab().save(str(folder/'smoke-window.png'))
+                sizes=[len(encode_frame(preview,port=p)) for p in (5,6)]
+                result=dict(ok=sizes==[691216,1036816],pages=window.pages.count(),
+                            widgets=len(window.doc['widgets']),hardwareOpened=window.device is not None,
+                            frameBytes=sizes,version=STUDIO_VERSION)
+                (folder/'smoke.json').write_text(json.dumps(result),encoding='utf8')
+            finally:
+                window.quit_app()
         QTimer.singleShot(600,smoke_finish)
     result=app.exec();lock.unlock();sys.exit(result)
 if __name__=='__main__':main()

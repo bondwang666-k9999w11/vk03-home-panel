@@ -1,4 +1,8 @@
-VK03 Studio 0.5.0 - third-party notices
+VK03 Studio 0.5.1 - third-party notices
+
+MCVKC03 port 5 reference: vk-cool-lite by ysyms, MIT
+https://github.com/aie1123/vk-cool-lite/blob/f40161a/src-tauri/src/vk03/protocol.rs
+See licenses/vk-cool-lite-MIT.txt for the original license and attribution.
 
 The application source is provided under MIT. Third-party components retain
  their own licenses; the application's MIT license does not relicense them.
