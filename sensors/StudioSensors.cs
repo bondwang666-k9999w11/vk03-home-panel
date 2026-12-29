@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -12,14 +13,14 @@ using System.Web.Script.Serialization;
 using LibreHardwareMonitor.Hardware;
 
 class StudioSensors {
-    static readonly ManualResetEvent Stop = new ManualResetEvent(false);
+    internal static readonly ManualResetEvent Stop = new ManualResetEvent(false);
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
     static readonly bool Admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
     static bool Driver {
         get { using (var k=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\PawnIO")) return k!=null; }
     }
-    class Sample {
+    internal sealed class Sample {
         public Dictionary<string,double> values = new Dictionary<string,double>();
         public Dictionary<string,string> sources = new Dictionary<string,string>();
         public bool admin=Admin, pawn=Driver;
@@ -79,13 +80,36 @@ class StudioSensors {
         output.WriteLine(Json.Serialize(sample));
         output.Flush();
     }
-    static void Run(TextWriter output, bool once, bool boardOnly=false) {
+    // Only one elevated sampler should open the same board, across all sessions.
+    // This mutex never conveys authority. A busy or inaccessible lock fails closed.
+    static Mutex TryBoardLock() {
+        var acl=new MutexSecurity();
+        acl.SetAccessRuleProtection(true,false);
+        foreach (var id in new[] {WellKnownSidType.LocalSystemSid,WellKnownSidType.BuiltinAdministratorsSid})
+            acl.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(id,null),MutexRights.FullControl,AccessControlType.Allow));
+        bool created;
+        Mutex gate;
+        try { gate=new Mutex(false,@"Global\VK03StudioBoard.Sampling.v1",out created,acl); }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (WaitHandleCannotBeOpenedException) { return null; }
+        try { if (gate.WaitOne(0)) return gate; }
+        catch (AbandonedMutexException) { return gate; }
+        gate.Dispose();
+        return null;
+    }
+    internal static void Run(Action<Sample> emit, bool once, bool boardOnly=false, bool gpuOnly=false) {
+        using (var gate=!gpuOnly && Admin && Driver ? TryBoardLock() : null) {
+            if (boardOnly && gate==null) throw new InvalidOperationException("Board sampling unavailable.");
+            try { Collect(emit,once,boardOnly,gate!=null); }
+            finally { if (gate!=null) gate.ReleaseMutex(); }
+        }
+    }
+    static void Collect(Action<Sample> emit, bool once, bool boardOnly, bool low) {
         var pc=new Computer();
-        bool low=Admin && Driver;
         try {
             pc.IsCpuEnabled=low;
             pc.IsGpuEnabled=!boardOnly;
-            if (!once) Emit(output,new Sample {state="starting"});
+            if (!once) emit(new Sample {state="starting"});
             pc.IsMotherboardEnabled=low;
             pc.IsMemoryEnabled=low;
             bool partial=false;
@@ -106,7 +130,7 @@ class StudioSensors {
                     .OrderBy(h=>h.Identifier.ToString().StartsWith("/gpu-nvidia/")?0:h.Identifier.ToString().StartsWith("/gpu-amd/")?1:2).FirstOrDefault();
                 foreach (var hw in all) if (!hw.Identifier.ToString().StartsWith("/gpu-") || hw==card) result.Read(hw);
                 if (!once || ++count>=3) {
-                    Emit(output,result);
+                    emit(result);
                     if (once) break;
                 }
                 if (Stop.WaitOne(1000)) break;
@@ -127,17 +151,17 @@ class StudioSensors {
                 using(var pipe=new NamedPipeClientStream(".","VK03Studio-"+args[1],
                     PipeDirection.Out,PipeOptions.None,TokenImpersonationLevel.Anonymous)) {
                     pipe.Connect(5000);
-                    using(var output=new StreamWriter(pipe,Utf8)) Run(output,false,true);
+                    using(var output=new StreamWriter(pipe,Utf8)) Run(s=>Emit(output,s),false,true);
                 }
                 return 0;
             } catch(IOException) { return 0; }
               catch(Exception) { return 3; }
         }
-        if (args.Length!=1 || (args[0]!="--stream" && args[0]!="--probe")) return 2;
+        if (args.Length!=1 || (args[0]!="--stream" && args[0]!="--gpu-stream" && args[0]!="--probe")) return 2;
         try {
             using (var output=new StreamWriter(Console.OpenStandardOutput(),Utf8)) {
-                if (args[0]=="--stream") WatchInput();
-                Run(output,args[0]=="--probe");
+                if (args[0]!="--probe") WatchInput();
+                Run(s=>Emit(output,s),args[0]=="--probe",false,args[0]=="--gpu-stream");
             }
             return 0;
         } catch (IOException) { return 0; }

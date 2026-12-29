@@ -61,7 +61,11 @@ class ShellInfo(ct.Structure):
 
 def request_uac(root,token,window):
     # Only the fixed first-party helper is launched, never a path from a layout.
-    exe=checked_executable(root)
+    return _run_elevated(checked_executable(root),'--board '+uuid.UUID(hex=token).hex,window)
+
+
+def _run_elevated(exe,parameters,window,*,wait=False):
+    """Only called for a checked helper after an explicit user action, off the UI thread."""
     shell=ct.WinDLL('shell32',use_last_error=True)
     kernel=ct.WinDLL('kernel32',use_last_error=True)
     ole=ct.WinDLL('ole32')
@@ -78,11 +82,22 @@ def request_uac(root,token,window):
     info.lpVerb='runas'
     info.lpFile=str(exe)
     info.lpDirectory=str(exe.parent)
-    info.lpParameters='--board '+uuid.UUID(hex=token).hex
+    info.lpParameters=parameters
     info.nShow=1
     try:
         if not shell.ShellExecuteExW(ct.byref(info)):
             raise ct.WinError(ct.get_last_error())
+        if wait:
+            kernel.WaitForSingleObject.argtypes=[wt.HANDLE,wt.DWORD]
+            kernel.WaitForSingleObject.restype=wt.DWORD
+            kernel.GetExitCodeProcess.argtypes=[wt.HANDLE,ct.POINTER(wt.DWORD)]
+            result=kernel.WaitForSingleObject(info.hProcess,120000)
+            if result==258:
+                raise TimeoutError('Service setup timeout')
+            code=wt.DWORD()
+            if result!=0 or not kernel.GetExitCodeProcess(info.hProcess,ct.byref(code)):
+                raise ct.WinError(ct.get_last_error())
+            return code.value
         pid=kernel.GetProcessId(info.hProcess)
         if not pid:
             raise ct.WinError(ct.get_last_error())
@@ -238,4 +253,3 @@ class BoardSession(QObject):
         self.listener.close()
         self.samples.emit({})
         self.changed.emit()
-

@@ -8,7 +8,7 @@
 
 ## 下载后找不到 EXE
 
-请下载 `VK03Studio-0.5.1-Setup-win64.exe` 或 `VK03Studio-0.5.1-preview-win64.zip`，不要把 Source code 当成程序包。完整解压后运行 VK03Studio.exe。
+请下载 `VK03Studio-0.5.2-Setup-win64.exe` 或 `VK03Studio-0.5.2-preview-win64.zip`，不要把 Source code 当成程序包。完整解压后运行 VK03Studio.exe。
 
 ## 提示缺少文件 / DLL，或只复制 EXE 后无法启动
 
@@ -23,6 +23,10 @@
 ## 关闭窗口后程序还在运行
 
 这是托盘模式。右下角托盘右键Studio图标选择退出。启动新版或卸载旧版前，先退出对应版本。
+
+## 每次开机都要重新授权吗？
+
+使用 0.5.2-b1，在「设置 → 硬件监控」勾选「开机自动启用高级硬件监控（PawnIO）」，按提示安装一次即可。右键托盘授权仍然仅本次有效。希望开机后小屏也能自动显示时，还需要在「设备」页开启随 Windows 启动和自动连接。卸载时请单独移除「VK03 Studio 高级硬件监控」。[查看详细步骤](USAGE.md)
 
 ## CPU温度是“—”
 

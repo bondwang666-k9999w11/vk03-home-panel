@@ -9,7 +9,7 @@ from style_picker import StylePicker
 from panel_art import network_arrow
 from model import TYPES, MONITOR_TYPES, EXTRA_SENSORS, NETWORK, MEMORY_TYPES
 
-STUDIO_VERSION='0.5.1-b2'
+STUDIO_VERSION='0.5.2-b1'
 
 STYLE = """
 QWidget {background:#101319; color:#e2e8f2; font-family:"Microsoft YaHei"; font-size:13px}
@@ -329,4 +329,3 @@ class Workbench:
         if not field.isSliderDown():
             field.setValue(field.sliderPosition())
             self.apply_properties()
-

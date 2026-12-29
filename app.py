@@ -28,6 +28,7 @@ from model import EXTRA_SENSORS, NETWORK
 from telemetry import SensorFilter, NetworkMeter
 from hardware import SensorReader, Readings
 from sensor_access import BoardSession,driver_state,is_admin
+from board_service import BoardService
 from PySide6.QtGui import QDesktopServices
 
 RETRY_DELAYS=(3000,6000,12000)
@@ -108,6 +109,10 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         self.board.samples.connect(self.board_samples)
         self.board.changed.connect(self.refresh_access)
         self.app_admin=is_admin()
+        self.board_service=BoardService(ROOT,self,start_bridge)
+        self.board_service.changed.connect(self.service_changed)
+        self.board_service.samples.connect(self.service_samples)
+        self.sensor_reader.gpu_only=self.app_admin and start_bridge
         self.driver_status=driver_state()
         self.snapshot_time=0
         self.init_power()
@@ -138,6 +143,8 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         if start_bridge:self.bridge=SystemBridge(ROOT);self.bridge.snapshot.connect(self.receive_state);self.bridge.error.connect(self.message);self.bridge.post('state.get',{'player':self.player_choice.currentData()})
         import psutil
         psutil.cpu_percent()
+        if start_bridge:
+            self.board_service.poll(self.builtin.isChecked())
         if start_bridge and self.builtin.isChecked():
             self.sensor_reader.start()
         if self.options_error:self.message(self.options_error)
@@ -325,11 +332,15 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
             if self.builtin.isChecked()!=self.options.get('built_in_sensors',True):
                 self.options['built_in_sensors']=self.builtin.isChecked()
                 self.sensor_retry.setEnabled(self.builtin.isChecked())
+                if self.sensor_live:
+                    self.board_service.poll(self.builtin.isChecked(),force=True)
                 if self.builtin.isChecked():
                     if self.sensor_live:self.sensor_reader.start()
                 else:
                     self.board.stop()
                     self.sensor_reader.stop()
+                    self.board_service.last=None
+                    self.sensors.discard('service')
                     self.receive_sensors({})
                     self.monitor_notice('内置采集已关闭，使用已有的外部数据源。')
             self.refresh_access()
@@ -403,7 +414,12 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         self.access_note=label('',True)
         self.access_note.setTextFormat(Qt.PlainText)
         layout.addWidget(self.access_note)
-        layout.addWidget(label('登录启动不会自动申请管理员权限。可从托盘右键授权本次采集，退出 Studio 后授权结束。已有可用的 WMI 温度源会自动接入。',True))
+        self.auto_board=QCheckBox('开机自动启用高级硬件监控（PawnIO）')
+        self.auto_board.clicked.connect(self.toggle_service)
+        layout.addWidget(self.auto_board)
+        self.service_note=label('',True)
+        self.service_note.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.service_note)
         self.refresh_access()
         self.hardware_note=label('正在检测传感器…' if self.builtin.isChecked() else '内置采集已关闭，使用已有的外部数据源。',True)
         self.hardware_note.setTextFormat(Qt.PlainText)
@@ -450,14 +466,41 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         self.driver_badge.setText('PawnIO · '+badges[state])
         active=bool(self.board.token)
         enabled=self.builtin.isChecked()
+        service=self.board_service
+        info=service.info
+        busy=service.pending is not None
+        self.auto_board.setText('开机自动启用高级硬件监控（PawnIO）' if not info.installed or info.automatic
+                                else '已安装高级硬件监控（取消勾选可卸载）')
+        self.auto_board.setChecked(info.installed)
+        self.auto_board.setEnabled(not busy and (info.installed or
+            (enabled and info.state=='off' and state in ('running','installed') and not (active and not self.board.socket))))
+        if busy:
+            text=('正在安装' if service.pending else '正在卸载')+'高级监控服务，请核对 Windows 授权窗口中的 StudioBoardSetup.exe。'
+        elif info.installed:
+            text=info.summary+'。取消勾选可卸载本机服务。'
+            if not enabled:
+                text+='当前已暂停接收，后台服务不受影响。'
+            if info.state=='stopped' or not info.automatic:
+                text+='可在 Windows 服务中检查「VK03 Studio 高级硬件监控」，或卸载后重新启用。'
+        elif info.state=='off':
+            text='首次启用需管理员授权。服务随系统启动，退出 Studio 后仍采集。取消勾选可卸载。'
+            if active and not self.board.socket:
+                text='请先完成或取消本次授权。'
+        else:
+            text=info.summary+'。请稍后重新检测。'
+        self.service_note.setText(('' if busy or not service.error else service.error+' ')+text)
         self.grant.setText(('结束授权' if self.board.socket else '取消等待') if active else '授权采集')
-        self.grant.setVisible(active or (not self.app_admin and state in ('running','installed')))
-        self.grant.setEnabled(enabled)
-        self.sensor_retry.setEnabled(enabled and not active)
+        self.grant.setVisible(active or (not busy and info.state=='off' and not self.app_admin and state in ('running','installed')))
+        self.grant.setEnabled(enabled and not busy and (active or info.state=='off'))
+        self.sensor_retry.setEnabled(enabled and not active and not busy)
         self.sensor_retry.setToolTip('请先结束本次授权' if active else '重新检查驱动并刷新基础采集')
         self.driver_link.setText('安装指引' if state=='missing' else '驱动指引')
         if not enabled:
-            note='内置采集已关闭。'
+            note='已关闭此 Studio 的内置采集。'
+        elif busy or info.installed:
+            note='高级监控由 Windows 服务提供，Studio 无需以管理员身份运行。' if state in ('running','installed') else '请按驱动指引检查 PawnIO 状态。'
+        elif info.state!='off':
+            note='正在核对高级监控服务。' if info.state=='checking' else '暂不启用重复采集。'
         elif self.board.message and (active or state in ('running','installed')):
             note=self.board.message
         elif state=='missing':
@@ -469,18 +512,64 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
         elif self.app_admin:
             note='Studio 正以管理员身份运行。建议以后普通启动，再单独授权采集器。'
         else:
-            note='如需 CPU 温度、功耗、风扇和内存温度，可仅授权 StudioSensors.exe。本次有效，不改变 Studio 权限。'
+            note='点击「授权采集」可临时读取 CPU、主板和内存传感器，退出 Studio 后结束。'
         self.access_note.setText(note)
         if hasattr(self,'tray_access'):
             self.tray_access.setVisible(not self.grant.isHidden())
             self.tray_access.setEnabled(self.grant.isEnabled())
             self.tray_access.setText('硬件监控 · '+self.grant.text())
 
+    def service_samples(self,data,stamp):
+        if data and self.builtin.isChecked():
+            self.sensors.accept('service',data,stamp)
+        else:
+            self.sensors.discard('service')
+        self.refresh_sensors()
+
+    def service_changed(self):
+        service=self.board_service
+        if service.info.state=='ready' and self.driver_status in ('missing','stopped','unknown'):
+            self.driver_status=driver_state()
+        if service.info.installed and self.board.token:
+            self.board.stop()
+        # Even if Studio itself was started as admin, never open the board twice.
+        gpu_only=self.app_admin and (service.pending is not None or service.info.state!='off')
+        if gpu_only!=self.sensor_reader.gpu_only:
+            self.sensor_reader.gpu_only=gpu_only
+            if self.sensor_live and self.builtin.isChecked() and not self.quitting:
+                self.sensor_reader.start()
+        self.refresh_access()
+
+    def toggle_service(self,enable):
+        # A click requests a change. Only the verified Windows state sets the tick.
+        self.refresh_access()
+        if not self.auto_board.isEnabled() or enable==self.board_service.info.installed:
+            return
+        if enable:
+            title='启用开机自动采集'
+            text=('安装「VK03 Studio 高级硬件监控」Windows 服务？\n\n'
+                  '它以系统权限随电脑启动，读取 CPU 温度、功耗、风扇及内存温度。本机用户可以读取这些数据。'
+                  '退出 Studio 后服务仍运行，取消勾选可卸载。\n\n'
+                  '请在 Windows 授权窗口中核对 StudioBoardSetup.exe。不会保存密码，也不会更改 PawnIO 驱动。')
+        else:
+            title='关闭开机自动采集'
+            text=('停止并卸载本机的高级硬件监控服务？所有用户都将停止自动采集。'
+                  '保留 PawnIO 驱动、个人方案和其他设置，之后仍可临时授权。')
+        if QMessageBox.question(self,title,text,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
+            return
+        if enable:
+            self.check_driver()
+            if self.driver_status not in ('running','installed') or not self.builtin.isChecked():
+                return
+        self.board_service.change(enable,int(self.winId()),self.builtin.isChecked())
+
     def retry_sensors(self):
-        if not self.builtin.isChecked() or self.board.token:
+        if not self.builtin.isChecked() or self.board.token or self.board_service.pending is not None:
             return
         self.board.message=''
+        self.board_service.error=''
         self.check_driver()
+        if self.sensor_live:self.board_service.poll(True,force=True)
         self.sensor_reader.start()
 
     def toggle_board(self):
@@ -488,7 +577,8 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
             self.board.stop('本次授权已结束。需要时可再次授权采集。' if self.board.pid else
                             '已停止等待。若 Windows 授权窗口仍然打开，请选择「否」。')
             return
-        if not self.builtin.isChecked() or self.app_admin:
+        if (not self.builtin.isChecked() or self.app_admin or self.board_service.pending is not None
+                or self.board_service.info.state!='off'):
             return
         self.board.message=''
         self.check_driver()
@@ -516,7 +606,7 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
             'unknown':'当前无法确认驱动状态。请检查系统权限，先不要重复安装。'}
         dialog.setInformativeText(hints[self.driver_status]+
             '\n\n1. 安装或更新驱动后回到本页，点「重新检测」。'
-            '\n2. 普通启动 Studio，点「授权采集」，核对 Windows 提示中的 StudioSensors.exe。'
+            '\n2. 临时采集请点「授权采集」（StudioSensors.exe）。如需开机自动采集，请勾选高级监控并核对 StudioBoardSetup.exe。'
             '\n3. 等待硬件初始化。若某项仍显示 —，请检查设备支持或其他监控工具是否占用。'
             '\n\nStudio 不会自动安装驱动，也不会保存管理员凭据。')
         link=dialog.addButton('打开 PawnIO 官网 ↗',QMessageBox.ActionRole)
@@ -556,7 +646,7 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
             reading.setText(display)
             origin.setToolTip(source)
             origin.setText(source or '暂无来源')
-            origin.setStyleSheet('color:#86e5cc' if source.startswith('内置') else '')
+            origin.setStyleSheet('color:#86e5cc' if source.startswith(('内置','服务')) else '')
         self.scene.update()
 
     def sync_sensor_menu(self):
@@ -885,6 +975,7 @@ class Studio(Workbench, WheelActions, LibraryMixin, EditorTools, SleepCycle, Sta
             if self.bridge:self.bridge.post('volume.set',{'value':n})
     def refresh_state(self):
         import psutil
+        if self.sensor_live:self.board_service.poll(self.builtin.isChecked())
         memory=psutil.virtual_memory();self.values.update(cpu=psutil.cpu_percent(),memory=memory.percent,memory_used=(memory.total-memory.available)/2**30,memory_total=memory.total/2**30)
         try:self.values.update(self.net_meter.sample())
         except (OSError,psutil.Error):self.values.update(upload=None,download=None)

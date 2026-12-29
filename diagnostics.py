@@ -148,7 +148,7 @@ DRIVER = {'missing':'未安装','unknown':'状态未知','running':'正在运行
 
 def source_label(tag):
     # Provider names may include arbitrary sensor aliases. Never export those aliases.
-    for prefix,name in (('内置 · ','内置采集'),('NVML','NVML 目标转速'),
+    for prefix,name in (('服务 · ','高级监控服务'),('内置 · ','内置采集'),('NVML','NVML 目标转速'),
                         ('NVIDIA','NVIDIA'),('LibreHardwareMonitor/','LibreHardwareMonitor WMI'),
                         ('OpenHardwareMonitor/','OpenHardwareMonitor WMI'),('WMI','WMI')):
         if isinstance(tag,str) and tag.startswith(prefix):
@@ -159,6 +159,11 @@ def source_label(tag):
 def access_status(w):
     if not w.builtin.isChecked():
         return '内置采集已关闭'
+    service=w.board_service
+    if service.pending is not None:
+        return '正在安装服务' if service.pending else '正在卸载服务'
+    if service.info.state!='off':
+        return '已连接高级监控服务' if service.info.state=='ready' else service.info.summary
     if w.app_admin:
         return '主程序已有管理员权限'
     board=w.board
@@ -203,7 +208,7 @@ def unavailable(key,driver,access,files_ok,reader):
     if key in BOARD_FIELDS:
         if driver in ('missing','stopped','unknown'):
             return 'PawnIO '+DRIVER[driver]
-        if access not in ('主程序已有管理员权限','已连接独立采集器'):
+        if access not in ('主程序已有管理员权限','已连接独立采集器','已连接高级监控服务'):
             return access
     elif reader in ('启动失败','采集超时','意外退出','正在初始化'):
         return '基础采集器'+reader
@@ -264,7 +269,8 @@ def make_report(w,root,version):
                      if code in POWER_NOTES and re.fullmatch(r'[0-9]{2}:[0-9]{2}:[0-9]{2}',t))
     lines+=['','【硬件监控】',
             f'PawnIO {DRIVER[driver]}  ·  采集器文件'+('校验通过' if files_ok else '缺失或校验失败'),
-            f'基础采集器 {reader}  ·  高级采集 {access}']
+            f'基础采集器 {reader}  ·  高级采集 {access}',
+            '开机高级监控  ·  '+w.board_service.info.summary]
     for key,name in (('cpu','CPU 占用'),('memory','内存占用')):
         value=w.values.get(key)
         if number(value,100):
@@ -291,4 +297,3 @@ def make_report(w,root,version):
         lines.append('检测到方案或启动选项加载异常。')
     lines+=['','仅包含本次运行信息。未读取原始日志，未包含设备序列号、个人路径或媒体内容。']
     return '\n'.join(lines)
-

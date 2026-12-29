@@ -10,7 +10,7 @@ from telemetry import SensorFilter
 class Readings:
     """Confirm sources separately, so two UI refreshes never count as two samples."""
     def __init__(self):
-        self.filters={key:SensorFilter() for key in ('native','fallback','board')}
+        self.filters={key:SensorFilter() for key in ('native','fallback','board','service')}
         self.cache={}
         self.sources={}
 
@@ -24,7 +24,7 @@ class Readings:
     def combined(self,now):
         values=dict.fromkeys(SensorFilter.limits)
         self.sources={}
-        for key in ('fallback','native','board'):
+        for key in ('fallback','native','board','service'):
             if key not in self.cache:
                 continue
             stamp,fields=self.cache[key]
@@ -39,7 +39,7 @@ class Readings:
 
     def skip(self,now):
         fields={}
-        for key in ('native','board'):
+        for key in ('native','board','service'):
             if key in self.cache:
                 stamp,readings=self.cache[key]
                 if now-stamp<=6:
@@ -81,6 +81,7 @@ class SensorReader(QObject):
         self.exe=Path(root)/'sensors'/'StudioSensors.exe'
         self.process=None
         self.restart=None
+        self.gpu_only=False
         self.admin=False
         self.pawn=None
         self.stopping=False
@@ -101,7 +102,7 @@ class SensorReader(QObject):
         pr.errorOccurred.connect(self.error)
         self.notice.emit('检测内置传感器中…')
         self.watch.start(30000)
-        pr.start(str(self.exe),['--stream'])
+        pr.start(str(self.exe),['--gpu-stream' if self.gpu_only else '--stream'])
 
     def error(self,err):
         if err==QProcess.FailedToStart:
@@ -128,6 +129,8 @@ class SensorReader(QObject):
             n=len(data['sources'])
             if not self.pawn:
                 note='采集器尚未识别 PawnIO，请按驱动指引检查后重新检测。'
+            elif self.gpu_only:
+                note='基础采集运行中，高级监控由独立服务提供。'
             elif not self.admin:
                 note='普通权限 · 显卡和基础监控运行中。'
             elif 'cpu_temp' not in data:
@@ -136,7 +139,7 @@ class SensorReader(QObject):
                 note='部分传感器不可用，已保留可用读数。'
             else:
                 note='CPU 温度已接入 · 未提供的项目使用备用来源。'
-            self.notice.emit((f'内置采集 {n} / 8 项   ·   ' if self.admin else '')+note)
+            self.notice.emit((f'内置采集 {n} / 8 项   ·   ' if self.admin and not self.gpu_only else '')+note)
 
     def stop(self):
         self.restart=None
@@ -175,4 +178,3 @@ class SensorReader(QObject):
         if pr and not pr.waitForFinished(2200):
             pr.kill()
             pr.waitForFinished(700)
-

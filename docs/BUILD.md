@@ -11,6 +11,7 @@ git clone --branch vk03-studio https://github.com/bondwang666-k9999w11/vk03-home
 cd vk03-home-panel
 py -3.12 -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt
+.\build_sensors.ps1
 .venv/Scripts/python.exe app.py --data-dir ./dev-data
 ```
 
@@ -18,10 +19,13 @@ py -3.12 -m venv .venv
 
 构建前可运行 `.venv/Scripts/python.exe prepare_sensors.py` 获取固定版本并校验。离线时可传入官方 0.9.6 LibreHardwareMonitor.zip 路径。
 
+编译采集器时会生成带固定依赖的服务安装助手和文件校验值。编译和离线测试均不安装 Windows 服务。
+
 ## 测试
 
 ```powershell
 .venv/Scripts/python.exe -m unittest discover -s tests -v
+.\tests\test_board_payload.ps1
 .venv/Scripts/python.exe tools/check_public_tree.py
 ```
 
@@ -41,7 +45,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test_uninstall.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File build_release.ps1
 ```
 
-输出：`dist-0.5.1/VK03Studio/` 与 `../releases/standalone-0.5.1/`。完整运行目录必须保留_internal；包内包含uninstall.exe、应用标记、文件哈希清单和第三方许可证。
+输出：`dist-0.5.2/VK03Studio/` 与 `../releases/standalone-0.5.2/`。完整运行目录必须保留_internal；包内包含uninstall.exe、应用标记、文件哈希清单和第三方许可证。
 
 每次构建重新编译卸载器和采集器，校验监控库，生成安装向导和便携 ZIP。每次发布仍会重新生成文件清单、版本标记与SHA256SUMS.txt。
 

@@ -52,11 +52,11 @@ def record_collector():
     # Frozen into the application at build time, never generated at app startup.
     names=prepare()+['StudioSensors.exe','StudioSensors.exe.config']
     pins={name:digest((FOLDER/name).read_bytes()) for name in names}
-    (ROOT/'_sensor_pins.py').write_text('PINS='+repr(pins)+chr(10),encoding='ascii')
+    setup=digest((FOLDER/'StudioBoardSetup.exe').read_bytes())
+    (ROOT/'_sensor_pins.py').write_text('PINS='+repr(pins)+chr(10)+'SETUP_SHA256='+repr(setup)+chr(10),encoding='ascii')
 
 
 if __name__=='__main__' and sys.argv[1:]==['--record-collector']:
     record_collector()
 elif __name__=='__main__':
     print('Verified sensor libraries:',len(prepare(Path(sys.argv[1]) if len(sys.argv)>1 else None)))
-

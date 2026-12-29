@@ -1,5 +1,13 @@
 # 更新记录
 
+## Studio 0.5.2-b1
+
+[测试说明](docs/RELEASE-studio-v0.5.2-b1.md)
+
+- 新增可选的 PawnIO 高级硬件监控服务，开机自动采集，保留临时授权。
+- 新增服务状态与数据来源提示，过期或异常读数自动失效，避免与临时采集器重复读取主板。
+- 支持在 Studio 中取消勾选卸载，或在 Windows 已安装的应用中单独移除服务。
+
 ## Studio 0.5.1-b2
 
 [本次发布](docs/RELEASE-studio-v0.5.1-b2.md) · [屏幕诊断工具](docs/SCREEN-PROBE.md)

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -81,10 +81,10 @@ namespace VK03StudioRemoval {
   }
   static void Show() {
    string root=System.IO.Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);Removal.Plan(root);
-   var form=new Form{Text="卸载 VK03 Studio",ClientSize=new Size(510,245),StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=new Font("Microsoft YaHei",9)};
+   var form=new Form{Text="卸载 VK03 Studio",ClientSize=new Size(510,285),StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=new Font("Microsoft YaHei",9)};
    var title=new Label{Text="卸载 VK03 Studio",Font=new Font("Microsoft YaHei",15,FontStyle.Bold),Location=new Point(24,20),Size=new Size(455,32)};
-   var detail=new Label{Text="将移除此目录内未修改的程序文件：\r\n"+root+"\r\n\r\n保留您的方案、背景素材和其他自行添加的文件。\r\n请先从系统托盘退出此版本的 VK03 Studio。",Location=new Point(24,68),Size=new Size(455,113)};
-   var remove=new Button{Text="卸载",Location=new Point(294,198),Size=new Size(88,30)};var cancel=new Button{Text="取消",Location=new Point(394,198),Size=new Size(88,30),DialogResult=DialogResult.Cancel};form.CancelButton=cancel;
+   var detail=new Label{Text="将移除此目录内未修改的程序文件：\r\n"+root+"\r\n\r\n请先从托盘退出 Studio。您的方案和素材会保留。\r\n如已安装「VK03 Studio 高级硬件监控」，请在 Windows 已安装的应用中单独卸载。",Location=new Point(24,68),Size=new Size(455,153)};
+   var remove=new Button{Text="卸载",Location=new Point(294,238),Size=new Size(88,30)};var cancel=new Button{Text="取消",Location=new Point(394,238),Size=new Size(88,30),DialogResult=DialogResult.Cancel};form.CancelButton=cancel;
    remove.Click+=(sender,e)=>{
     try{
      if(Removal.Running(root)){MessageBox.Show("请先从托盘退出这个目录中的 VK03 Studio，再卸载。",form.Text);return;}

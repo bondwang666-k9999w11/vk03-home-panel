@@ -1,6 +1,6 @@
-# VK03 Studio 0.5.1-b2
+# VK03 Studio 0.5.2-b1
 
-简体中文 · [English](README.en.md)　｜　[下载安装包](https://github.com/bondwang666-k9999w11/vk03-home-panel/releases/tag/studio-v0.5.1-b2)　·　[0.5.0 图文回顾](docs/UPDATE-0.5.0.md)　·　[使用教程](docs/USAGE.md)　·　[常见问题](docs/FAQ.md)
+简体中文 · [English](README.en.md)　｜　[下载安装包](https://github.com/bondwang666-k9999w11/vk03-home-panel/releases/tag/studio-v0.5.2-b1)　·　[0.5.0 图文回顾](docs/UPDATE-0.5.0.md)　·　[使用教程](docs/USAGE.md)　·　[常见问题](docs/FAQ.md)
 
 **给瓦尔基里 VK03 触摸屏用的独立 Windows 控制面板。** 自己搭配硬件监控、播放器、音量、快捷轮盘和动态背景。社区独立项目，无需 Home Assistant 或常驻 MythTool。
 
@@ -15,13 +15,19 @@
 ## 第一次安装
 
 1. 准备 Windows 10/11 x64、已验证的 VK03 横屏（960 × 360）和已有的兼容 64 位 libusb0 驱动。安装程序不替换 USB 驱动。VK03-M 可选 180° 翻转，仍须通过设备校验。
-2. 到 [Release 附件](https://github.com/bondwang666-k9999w11/vk03-home-panel/releases/tag/studio-v0.5.1-b2) 下载 **VK03Studio-0.5.1-Setup-win64.exe**，按向导选择位置。想用便携版就选 **VK03Studio-0.5.1-preview-win64.zip**，完整解压后运行 VK03Studio.exe。源码包给开发者使用。
+2. 到 [Release 附件](https://github.com/bondwang666-k9999w11/vk03-home-panel/releases/tag/studio-v0.5.2-b1) 下载 **VK03Studio-0.5.2-Setup-win64.exe**，按向导选择位置。想用便携版就选 **VK03Studio-0.5.2-preview-win64.zip**，完整解压后运行 VK03Studio.exe。源码包给开发者使用。
 3. 先离线编辑并保存方案。从托盘退出其他占用小屏的程序，再点「连接屏幕」。实际触摸才会执行系统动作。不要用关机或重启按钮试触控。
-4. 进入「设置 → 硬件监控」。部分温度、功耗和转速读数需要硬件支持、PawnIO 和本次授权。首次使用请看[完整指南](docs/USAGE.md)。
+4. 进入「设置 → 硬件监控」。部分温度、功耗和转速读数需要硬件支持、PawnIO 和采集授权。首次使用请看[完整指南](docs/USAGE.md)。
 
 **旧用户请先备份**　导出重要的 .vk03 方案，从托盘退出旧版 Studio。向导可识别完整的旧版 Studio 文件夹。若用 ZIP，请解压到新目录。原厂扩展版、MythTool 和 [HA 版](https://github.com/bondwang666-k9999w11/vk03-home-panel/tree/main) 请与 Studio 分目录存放，勿相互覆盖。
 
-## 这次更新
+## 0.5.2-b1 · 开机自动采集（测试版）
+
+在「设置 → 硬件监控」勾选 **开机自动启用高级硬件监控（PawnIO）**，首次确认安装 `StudioBoardSetup.exe`。此后高级监控服务随系统启动，Studio 仍可普通运行。原有的「授权采集」保留为临时选项。
+
+此功能默认关闭，启用后会为本机安装独立服务。即使使用便携版，退出 Studio 后服务仍会运行。取消勾选可卸载服务。真实重启后的自动采集仍在征集测试反馈。[测试步骤与卸载说明](docs/RELEASE-studio-v0.5.2-b1.md)
+
+## 上一版的屏幕与托盘改进
 
 - MCVKC03 360×960 按端口区分传输。port=5 使用 UYVY，待对应批次实测。port=6 保留 BGR888，已完成单机连接、推送和断开重连测试。
 - 多屏时检查设备树与接口归属，配对不唯一就停止。B360 共存仍需验证。
